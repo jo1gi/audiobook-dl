@@ -339,13 +339,20 @@ class StorytelSource(Source):
         """
         update metadata once all data is available
         """
-        # The ISBN is only available from the download link
+        # The ISBN used to be added to the download link, but Storytel has
+        # stopped doing that. Prefer the link if it is still there, otherwise
+        # use the audiobook entry in the book details.
         parsed = parse_url(files[0].url)
         q = parse_qs(parsed.query)
         if "isbn" in q:
             isbn = q["isbn"][0]
             book_details["_download_url_isbn"] = isbn
             metadata.isbn = isbn
+        elif not metadata.isbn:
+            for book_format in book_details.get("formats") or []:
+                if book_format.get("type") == "abook" and book_format.get("isbn"):
+                    metadata.isbn = book_format["isbn"]
+                    break
         if consumableId in metadata_corrections["books"]:
             corrections = metadata_corrections["books"][consumableId]
             for key, value in corrections.items():
