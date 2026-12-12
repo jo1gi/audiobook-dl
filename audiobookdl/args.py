@@ -129,6 +129,12 @@ def parse_arguments() -> Any:
         action="store_true",
     )
     parser.add_argument(
+        '--ebook',
+        dest = "ebook",
+        help = "Also download the ebook (epub) if the source offers one (currently Nextory)",
+        action="store_true",
+    )
+    parser.add_argument(
         '--config',
         dest = "config_location",
         help = "Alternative location of config file"

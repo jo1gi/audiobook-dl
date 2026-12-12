@@ -108,6 +108,7 @@ information page**
 | --combine         | Combine all output files into a single file (requires ffmpeg)     |
 | --cover           | Only download cover                                               |
 | -d/--debug        | Print debug information                                           |
+| --ebook           | Also save the ebook (epub) next to the audiobook (Nextory only)   |
 | -o/--output       | Output location                                                   |
 | --remove-chars    | List of characters that will be removed from output path          |
 | --no-chapters     | Don't include chapters in output file                             |

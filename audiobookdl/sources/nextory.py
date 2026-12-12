@@ -9,6 +9,13 @@ import hashlib
 import uuid
 import platform
 import pycountry
+import base64
+import os
+import requests
+from multiprocessing.pool import ThreadPool
+from Crypto.Cipher import AES
+from audiobookdl.output import gen_output_location
+from audiobookdl.output.epub import merge_epub_slices, EpubMergeError
 
 
 def calculate_checksum(username: str, password: str, salt: str) -> str:
@@ -38,6 +45,13 @@ class NextorySource(Source):
     # Cache for the want-to-read list so we don't refetch it per book
     # when downloading the whole list as a Series.
     _wantlist_cache: Optional[List[dict]] = None
+
+
+    def __init__(self, options: Any):
+        super().__init__(options)
+        self._download_ebook: bool = bool(getattr(options, "ebook", False))
+        self._output_template: str = getattr(options, "output_template", None) or "{title}"
+        self._remove_chars: str = getattr(options, "remove_chars", "") or ""
 
 
     @staticmethod
@@ -134,7 +148,8 @@ class NextorySource(Source):
             files = self.get_files(audio_data),
             metadata = self.get_metadata(book_info),
             cover = self.get_cover(book_info),
-            chapters = self.get_chapters(audio_data)
+            chapters = self.get_chapters(audio_data),
+            source_data = book_info,
         )
 
 
@@ -218,11 +233,78 @@ class NextorySource(Source):
 
 
     @staticmethod
-    def find_format_data(book_info: dict) -> dict:
+    def find_format_data(book_info: dict, format_type: str = "hls") -> dict:
         for format in book_info["formats"]:
-            if format["type"] == "hls":
+            if format["type"] == format_type:
                 return format
         raise DataNotPresent
+
+
+    def on_download_complete(self, audiobook: Audiobook):
+        """Save the ebook next to the audiobook if requested with `--ebook`"""
+        if not self._download_ebook or not audiobook.source_data:
+            return
+        try:
+            format_id = self.find_format_data(audiobook.source_data, "epub")["identifier"]
+        except DataNotPresent:
+            logging.log(f"No ebook available for [blue]{audiobook.title}[/]")
+            return
+        path = gen_output_location(
+            self._output_template, audiobook.metadata, self._remove_chars
+        ) + ".epub"
+        if self.skip_downloaded and os.path.exists(path):
+            logging.log(f"Skipping ebook for [blue]{audiobook.title}[/], file already exists.")
+            return
+        logging.book_update("Downloading ebook")
+        try:
+            epub = self.download_ebook(format_id, audiobook.metadata)
+        except (EpubMergeError, requests.RequestException, ValueError, KeyError) as e:
+            logging.log(f"Could not download ebook for [blue]{audiobook.title}[/] ({e})")
+            if logging.debug_mode:
+                logging.print_traceback()
+            return
+        with open(path, "wb") as f:
+            f.write(epub)
+
+
+    def download_ebook(self, format_id: Union[str, int], metadata: AudiobookMetadata) -> bytes:
+        """Download and decrypt all parts of an ebook and merge them into an epub"""
+        package = self._session.get(
+            f"https://api.nextory.com/reader/books/{format_id}/packages/epub"
+        ).json()
+        key = base64.b64decode(package["crypt_key"])
+        iv = base64.b64decode(package["crypt_iv"])
+        spines = package["spines"]
+
+        def fetch(spine: dict) -> bytes:
+            # The parts are served from a CDN, so no session headers are sent
+            encrypted = None
+            for _ in range(3):
+                try:
+                    response = requests.get(spine["spine_url"], timeout=60)
+                    response.raise_for_status()
+                except requests.RequestException:
+                    continue
+                if hashlib.sha256(response.content).hexdigest() == spine["spine_sha256"]:
+                    encrypted = response.content
+                    break
+            if encrypted is None:
+                raise ValueError(f"could not download {spine['spine_id']}")
+            return self._decrypt_epub_part(encrypted, key, iv)
+
+        with ThreadPool(processes=8) as pool:
+            slices = pool.map(fetch, spines)
+        return merge_epub_slices(slices, metadata, package.get("toc", {}).get("childrens"))
+
+
+    @staticmethod
+    def _decrypt_epub_part(data: bytes, key: bytes, iv: bytes) -> bytes:
+        """AES-CBC decrypt an epub part and strip PKCS7 padding if present"""
+        decrypted = AES.new(key, AES.MODE_CBC, iv).decrypt(data)
+        padding = decrypted[-1] if decrypted else 0
+        if 0 < padding <= 16 and decrypted.endswith(bytes([padding]) * padding):
+            decrypted = decrypted[:-padding]
+        return decrypted
 
 
     def get_files(self, audio_data) -> List[AudiobookFile]:
