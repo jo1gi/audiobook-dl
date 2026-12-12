@@ -12,4 +12,12 @@ def decrypt_file_aes(path: str, key: bytes, iv: bytes):
         cipher = AES.new(key, AES.MODE_CBC, iv)
         decrypted = cipher.decrypt(f.read())
     with open(path, "wb") as f:
-        f.write(decrypted)
+        f.write(remove_pkcs7_padding(decrypted))
+
+def remove_pkcs7_padding(data: bytes) -> bytes:
+    """Remove PKCS#7 padding from decrypted data, if it has valid padding"""
+    if data:
+        padding = data[-1]
+        if 1 <= padding <= AES.block_size and data[-padding:] == bytes([padding]) * padding:
+            return data[:-padding]
+    return data
