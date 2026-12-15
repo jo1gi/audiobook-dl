@@ -1,4 +1,5 @@
 from audiobookdl import logging, AudiobookMetadata
+from rich.markup import escape
 from audiobookdl.exceptions import FailedCombining
 
 import os
@@ -15,6 +16,8 @@ LOCATION_DEFAULTS = {
 
 # Number of parallel ffmpeg remux processes when preparing files for combining
 COMBINE_REMUX_THREADS = 16
+# Unreadable parts smaller than this are treated as empty stubs and skipped when combining
+MIN_PART_BYTES = 4096
 # Containers that need the ADTS-to-ASC bitstream filter for raw AAC streams
 MP4_CONTAINERS = ("mp4", "m4a", "m4b", "mov")
 
@@ -92,14 +95,21 @@ def combine_audiofiles(filepaths: Sequence[str], tmp_dir: str, output_path: str)
     def remux(item):
         index, source = item
         ts_path = os.path.join(ts_dir, f"{str(index).zfill(padding)}.ts")
-        return ts_path, _remux_to_mpegts(source, ts_path)
+        return source, ts_path, _remux_to_mpegts(source, ts_path)
     with ThreadPool(processes=COMBINE_REMUX_THREADS) as pool:
         remuxed = pool.map(remux, list(enumerate(filepaths)))
     ts_paths = []
-    for ts_path, ok in remuxed:
+    for source, ts_path, ok in remuxed:
         if not ok:
+            # Some sources include a tiny placeholder segment (a few hundred
+            # bytes, no audio). It should not abort the whole book.
+            if os.path.getsize(source) < MIN_PART_BYTES:
+                logging.log(f"Skipping empty part [blue]{escape(os.path.basename(source))}[/]")
+                continue
             raise FailedCombining
         ts_paths.append(ts_path)
+    if not ts_paths:
+        raise FailedCombining
     # Binary-concatenate the MPEG-TS parts. The ffmpeg concat *demuxer* aborts
     # early on some segment junctions (returning success while silently dropping
     # most of the audio); MPEG-TS is designed for splicing, so a raw byte
