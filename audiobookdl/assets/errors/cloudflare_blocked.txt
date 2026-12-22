@@ -1,1 +1,17 @@
 [red]ERROR: Access blocked by Cloudflare[/red]
+
+A Cloudflare challenge blocked the request to:
+{url}
+
+The challenge fires BEFORE authentication is checked, so valid login
+cookies cannot get past it on their own. To get through it:
+
+ 1. Open the site in your normal browser and make sure the page loads.
+ 2. Export a fresh cookies.txt (e.g. with the "Get cookies.txt LOCALLY"
+    browser extension) and pass it with [green]-c/--cookie[/green].
+ 3. If you are still challenged, the clearance cookie (cf_clearance) is
+    bound to the User-Agent of the browser it was issued to — pass the
+    exact same User-Agent with [green]--user-agent[/green].
+
+Note: clearance cookies expire after a few hours. If downloads worked
+before and now fail with this error, export fresh cookies and try again.

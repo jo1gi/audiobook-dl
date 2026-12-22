@@ -8,11 +8,37 @@ import m3u8
 import requests
 
 
+def _raise_if_cloudflare(resp, url: str) -> None:
+    """Raise CloudflareBlocked if the response is a Cloudflare challenge.
+
+    Detects both the explicit `cf-mitigated: challenge` header and the
+    challenge HTML served with 403/503. Without this the user only sees a
+    generic "Error while making request to server" and has no way to know
+    their cookies need refreshing."""
+    body_head = resp.content[:4096].decode("utf-8", "replace") if resp.content else ""
+    body_markers = (
+        "Just a moment",
+        "cf-challenge",
+        "cf_chl_",
+        "Attention Required",
+        "performing a security verification",
+        "challenge-platform",
+    )
+    if (
+        resp.headers.get("cf-mitigated", "").lower() == "challenge"
+        or (resp.status_code in (403, 503)
+            and ("cloudflare" in resp.headers.get("server", "").lower()
+                 or any(marker in body_head for marker in body_markers)))
+    ):
+        raise exceptions.CloudflareBlocked(url=url)
+
+
 def post(self, url: str, **kwargs) -> bytes:
     """Make post request with `Source` session"""
     resp = self._session.post(url, **kwargs)
     if resp.status_code == 200:
         return resp.content
+    _raise_if_cloudflare(resp, url)
     logging.debug(f"Failed to download data from: {url}\nResponse:\n{resp.content}")
     raise exceptions.RequestError
 
@@ -29,6 +55,7 @@ def get(self, url: str, force_cookies: bool = False, **kwargs) -> bytes:
         resp = self._session.get(url, **kwargs)
     if resp.status_code == 200:
         return resp.content
+    _raise_if_cloudflare(resp, url)
     logging.debug(f"Failed to download data from: {url}\nResponse:\n{resp.content}")
     raise exceptions.RequestError
 
