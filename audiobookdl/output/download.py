@@ -187,13 +187,16 @@ def download_file(args: Tuple[Audiobook, str, int, Any]) -> str:
     audiobook, output_dir, index, update_progress = args
     file = audiobook.files[index]
     filepath, filepath_tmp = create_filepath(audiobook, output_dir, index)
-    logging.debug(f"Starting downloading file: {file.url}")
+    # Resolve lazy urls (callables) immediately before the request so
+    # short-lived tokens are minted as late as possible
+    url = file.url() if callable(file.url) else file.url
+    logging.debug(f"Starting downloading file: {url}")
     # Retry transient network failures (e.g. a dropped TLS connection) so one
     # flaky segment does not crash the whole batch via the thread pool.
     for attempt in range(DOWNLOAD_ATTEMPTS):
         advanced = 0.0
         try:
-            request = audiobook.session.get(file.url, headers=file.headers, stream=True)
+            request = audiobook.session.get(url, headers=file.headers, stream=True)
             content_type: Optional[str] = request.headers.get("Content-type", None)
 
             expected = file.expected_content_type
@@ -217,7 +220,7 @@ def download_file(args: Tuple[Audiobook, str, int, Any]) -> str:
                     expected_status_code=file.expected_status_code,
                     expected_content_type=file.expected_content_type,
                     body = safe_body,
-                    url = file.url
+                    url = url
                 )
 
             total_filesize = int(request.headers["Content-length"])
@@ -238,7 +241,7 @@ def download_file(args: Tuple[Audiobook, str, int, Any]) -> str:
             delay = 2 ** attempt
             logging.debug(
                 f"Download attempt {attempt + 1}/{DOWNLOAD_ATTEMPTS} failed for "
-                f"{file.url} ({error}); retrying in {delay}s"
+                f"{url} ({error}); retrying in {delay}s"
             )
             time.sleep(delay)
     # Decrypt file if necessary
@@ -253,7 +256,11 @@ def download_file(args: Tuple[Audiobook, str, int, Any]) -> str:
 def download_files(audiobook: Audiobook, output_dir: str, update_progress) -> List[str]:
     """Download files from audiobook and return paths of the downloaded files"""
     filepaths = []
-    with ThreadPool(processes=20) as pool:
+    # Sources can limit concurrency (e.g. Chirp: sequential downloads so
+    # lazily minted urls are used before they expire and the per-session
+    # fetch budget is not burned 20 requests at a time)
+    processes = getattr(audiobook, "parallel_downloads", 20)
+    with ThreadPool(processes=min(processes, len(audiobook.files) or 1)) as pool:
         arguments = []
         for index in range(len(audiobook.files)):
             arguments.append((audiobook, output_dir, index, update_progress))

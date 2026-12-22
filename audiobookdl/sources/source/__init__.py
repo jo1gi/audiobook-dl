@@ -37,6 +37,7 @@ class Source(Generic[T]):
     __pages: Dict[str, bytes] = {}
 
     def __init__(self, options: Any):
+        self.options = options
         self.database_directory = os.path.join(options.database_directory, self.name)
         self.skip_downloaded = options.skip_downloaded
         self._session: requests.Session = self.create_session(options)
@@ -194,6 +195,12 @@ class Source(Generic[T]):
 
     def create_session(self, options: Any) -> requests.Session:
         session = requests.Session()
+        user_agent = getattr(options, "user_agent", None)
+        if user_agent:
+            # Cloudflare clearance cookies (cf_clearance) are bound to the
+            # User-Agent of the browser they were issued to — replaying them
+            # with a different UA gets a fresh challenge no matter what.
+            session.headers["User-Agent"] = user_agent
         ssl_context: SSLContext = self.create_ssl_context(options)
         # session.adapters.pop("https://", None)
         session.mount("https://", CustomSSLContextHTTPAdapter(ssl_context))
