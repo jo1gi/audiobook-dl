@@ -133,6 +133,14 @@ def parse_arguments() -> Any:
         dest = "config_location",
         help = "Alternative location of config file"
     )
+    parser.add_argument(
+        '--user-agent',
+        dest = "user_agent",
+        help = "User-Agent header to use for all requests. Required by some "
+               "sources when replaying Cloudflare clearance cookies, which "
+               "are bound to the User-Agent of the browser they were "
+               "harvested from.",
+    )
     return parser.parse_args()
 
 

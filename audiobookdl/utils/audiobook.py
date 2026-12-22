@@ -1,6 +1,6 @@
 from datetime import date
 import requests
-from typing import Dict, Generic, List, Optional, Union, Sequence, Tuple, TypeVar, Any, MutableMapping
+from typing import Callable, Dict, Generic, List, Optional, Union, Sequence, Tuple, TypeVar, Any, MutableMapping
 import json
 from attrs import define, Factory
 import pycountry
@@ -31,8 +31,11 @@ AudiobookFileEncryption = AESEncryption
 
 @define
 class AudiobookFile:
-    # Url to audio file
-    url: str
+    # Url to audio file. May also be a zero-argument callable returning the
+    # url, which is resolved immediately before the download starts. Sources
+    # with short-lived tokens (e.g. Chirp mints urls that expire in under 2
+    # minutes) use this so every file gets a freshly minted url.
+    url: Union[str, Callable[[], str]]
     # Output file extension
     ext: str
     # Title of file
@@ -201,6 +204,10 @@ class Audiobook:
     chapters: List[Chapter] = Factory(list)
     cover: Optional[Cover] = None
     source_data: Any = None
+    # Maximum number of concurrent file downloads. Sources that throttle
+    # per-session fetches (or mint urls lazily) should lower this from the
+    # default thread-pool size of 20 — e.g. Chirp uses 1 (sequential).
+    parallel_downloads: int = 20
 
     @property
     def title(self) -> str:
